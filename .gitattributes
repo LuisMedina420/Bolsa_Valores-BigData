@@ -1,0 +1,10 @@
+# Los scripts de shell y los archivos montados en contenedores Linux DEBEN
+# tener finales de línea LF. Si Git los entrega con CRLF (comportamiento por
+# defecto en Windows), el contenedor falla con un error críptico:
+#   "/bin/bash^M: bad interpreter: No such file or directory"
+# Es un fallo caro de diagnosticar en el peor momento posible.
+*.sh   text eol=lf
+*.js   text eol=lf
+*.yml  text eol=lf
+*.conf text eol=lf
+Dockerfile text eol=lf

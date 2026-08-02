@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<!--
+  Dashboard general — ranking de exposición por acción.
+
+  Sin librerías de gráficos: HTML + fetch + CSS. Las barras son divs con un
+  width en porcentaje. Es la misma decisión que en el resto del proyecto: cada
+  dependencia es algo más que puede fallar en la demo y algo más que hay que
+  saber explicar.
+
+  El buscador del encabezado es un REQUISITO de la defensa, no un adorno: el
+  docente elige la acción en el momento y puede pedir una que no esté en el
+  top 10. Sin búsqueda directa, esa petición no se podría atender.
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Balance de Exposición — Bolsa de Valores</title>
+<style>
+  :root {
+    --fondo:#0d1117; --panel:#161b22; --borde:#30363d; --texto:#e6edf3;
+    --suave:#8b949e; --compra:#3fb950; --venta:#f85149; --acento:#58a6ff; --aviso:#d29922;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--fondo); color:var(--texto);
+         font:14px/1.5 ui-sans-serif, system-ui, "Segoe UI", sans-serif; }
+  header { padding:16px 24px; border-bottom:1px solid var(--borde);
+           display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  h1 { font-size:17px; margin:0; font-weight:600; }
+  a.boton { color:var(--acento); text-decoration:none; font-size:13px;
+            border:1px solid var(--borde); padding:6px 12px; border-radius:6px; }
+  a.boton:hover { border-color:var(--acento); }
+
+  .buscador { display:flex; gap:6px; }
+  input, select { background:#0d1117; color:var(--texto); border:1px solid var(--borde);
+                  padding:7px 10px; border-radius:6px; font-size:13px; }
+  input#q { width:190px; text-transform:uppercase; }
+  button { background:#21262d; color:var(--texto); border:1px solid var(--borde);
+           padding:7px 14px; border-radius:6px; cursor:pointer; font-size:13px; }
+  button:hover { border-color:var(--acento); }
+
+  .cinta { margin-left:auto; display:flex; gap:18px; font-size:12px; color:var(--suave); flex-wrap:wrap; }
+  .cinta b { color:var(--texto); font-variant-numeric:tabular-nums; }
+
+  main { padding:20px 24px; max-width:1500px; display:grid; gap:16px;
+         grid-template-columns: 1fr 320px; }
+  @media (max-width:1100px){ main { grid-template-columns:1fr; } }
+
+  section { background:var(--panel); border:1px solid var(--borde); border-radius:10px; padding:16px 18px; }
+  section h2 { font-size:12px; margin:0 0 12px; text-transform:uppercase;
+               letter-spacing:.06em; color:var(--suave); font-weight:600; }
+
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th,td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--borde); }
+  th { color:var(--suave); font-size:10px; text-transform:uppercase;
+       letter-spacing:.05em; font-weight:500; cursor:pointer; user-select:none; }
+  th:hover { color:var(--acento); }
+  th.activa { color:var(--acento); }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  tbody tr { cursor:pointer; }
+  tbody tr:hover { background:#1c2129; }
+  .compra { color:var(--compra); } .venta { color:var(--venta); }
+  .sim { font-weight:600; }
+
+  /* Barra divergente: compras a la derecha, ventas a la izquierda desde el
+     centro. Comunica el DESEQUILIBRIO de un vistazo, que es la pregunta real,
+     mucho mejor que dos números en columnas separadas. */
+  .div { position:relative; height:14px; background:#0d1117; border-radius:3px;
+         overflow:hidden; min-width:120px; }
+  .div .centro { position:absolute; left:50%; top:0; bottom:0; width:1px; background:var(--borde); }
+  .div i { position:absolute; top:0; bottom:0; display:block; }
+  .div i.c { left:50%; background:var(--compra); }
+  .div i.v { right:50%; background:var(--venta); }
+
+  .metricas { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-bottom:16px; }
+  .metrica { background:#0d1117; border:1px solid var(--borde); border-radius:8px; padding:10px 12px; }
+  .metrica span { display:block; font-size:10px; color:var(--suave); text-transform:uppercase; letter-spacing:.05em; }
+  .metrica b { font-size:18px; font-variant-numeric:tabular-nums; }
+
+  .desc-fila { display:flex; align-items:center; gap:8px; font-size:12px; margin-bottom:6px; }
+  .desc-fila span { flex:1; color:var(--suave); }
+  .desc-fila b { font-variant-numeric:tabular-nums; }
+  .desc-barra { height:4px; background:#21262d; border-radius:2px; margin-top:2px; }
+  .desc-barra > i { display:block; height:100%; background:var(--aviso); border-radius:2px; }
+  .nota { color:var(--suave); font-size:11.5px; line-height:1.5; margin:12px 0 0; }
+  .vacio { color:var(--suave); padding:36px; text-align:center; font-size:13px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Balance de Exposición</h1>
+  <form class="buscador" id="f-buscar">
+    <input id="q" placeholder="Buscar acción (ej. TSLA)" autocomplete="off" list="simbolos">
+    <datalist id="simbolos"></datalist>
+    <button type="submit">Ver detalle</button>
+  </form>
+  <a class="boton" href="/generador/">Generador</a>
+  <div class="cinta">
+    <div>Instancia: <b id="c-inst">—</b></div>
+    <div>Órdenes: <b id="c-ordenes">—</b></div>
+    <div>Descartadas: <b id="c-desc">—</b></div>
+    <div>Tasa descarte: <b id="c-tasa">—</b></div>
+  </div>
+</header>
+
+<main>
+  <section>
+    <div class="metricas">
+      <div class="metrica"><span>Acciones con datos</span><b id="k-acciones">—</b></div>
+      <div class="metrica"><span>Volumen total</span><b id="k-volumen">—</b></div>
+      <div class="metrica"><span>Exposición neta global</span><b id="k-neta">—</b></div>
+      <div class="metrica"><span>Acción más desequilibrada</span><b id="k-top">—</b></div>
+    </div>
+
+    <table>
+      <thead><tr>
+        <th data-orden="exposicion" class="activa">Acción</th>
+        <th>Compra / Venta</th>
+        <th class="num" data-orden="volumen">Volumen</th>
+        <th class="num" data-orden="exposicion">Exposición neta</th>
+        <th class="num" data-orden="sesgo">Sesgo</th>
+        <th class="num" data-orden="ordenes">Órdenes</th>
+      </tr></thead>
+      <tbody id="tabla"></tbody>
+    </table>
+    <div class="vacio" id="vacio">
+      Sin datos todavía. Genera órdenes desde el <a href="/generador/" style="color:var(--acento)">generador</a>.
+    </div>
+  </section>
+
+  <section>
+    <h2>Calidad de los datos</h2>
+    <div id="descartes"></div>
+    <p class="nota">
+      El generador inyecta imperfecciones a propósito (~2%). Estos son los
+      descartes <b>por categoría</b>: es la evidencia de que la limpieza hace
+      algo, no una afirmación. Nota que <i>timestamp</i> malformado y
+      <i>precio</i> como texto NO aparecen aquí: esos se corrigen en lugar de
+      descartarse.
+    </p>
+    <h2 style="margin-top:20px">Reconciliación</h2>
+    <div id="reconciliacion" style="font-size:12px;color:var(--suave)">
+      Sin ejecutar. Lánzala con <code>docker compose run --rm spark</code>.
+    </div>
+    <p class="nota">
+      Compara este balance incremental con el que Spark recalcula desde el topic
+      completo. Si coinciden, la consistencia queda demostrada.
+    </p>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const dinero = n => {
+  const v = Math.abs(n || 0);
+  const s = n < 0 ? '-' : '';
+  if (v >= 1e9) return s + '$' + (v/1e9).toFixed(2) + ' MM';
+  if (v >= 1e6) return s + '$' + (v/1e6).toFixed(2) + ' M';
+  if (v >= 1e3) return s + '$' + (v/1e3).toFixed(1) + ' K';
+  return s + '$' + Math.round(v);
+};
+const miles = n => (n || 0).toLocaleString('es');
+
+let orden = 'exposicion';
+
+// El buscador acepta cualquier símbolo escrito a mano, no solo los del ranking.
+$('f-buscar').onsubmit = e => {
+  e.preventDefault();
+  const s = $('q').value.trim().toUpperCase();
+  if (s) location.href = `/panel/detalle.html?symbol=${encodeURIComponent(s)}`;
+};
+
+document.querySelectorAll('th[data-orden]').forEach(th => {
+  th.onclick = () => {
+    orden = th.dataset.orden;
+    document.querySelectorAll('th').forEach(t => t.classList.remove('activa'));
+    th.classList.add('activa');
+    refrescar();
+  };
+});
+
+function pintarDescartes(d) {
+  const etiquetas = {
+    duplicado: 'Duplicados (mismo id_orden)',
+    sin_symbol: 'Sin símbolo',
+    sin_id_orden: 'Sin id_orden',
+    tipo_invalido: 'Tipo inválido',
+    cantidad_invalida: 'Cantidad ≤ 0 o no numérica',
+    precio_invalido: 'Precio inválido',
+    json_invalido: 'JSON ilegible'
+  };
+  const total = Object.values(d || {}).reduce((a, b) => a + b, 0);
+  if (!total) { $('descartes').innerHTML = '<div style="color:var(--suave);font-size:12px">Sin descartes todavía.</div>'; return; }
+  const max = Math.max(...Object.values(d));
+  $('descartes').innerHTML = Object.entries(d)
+    .filter(([, v]) => v > 0)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `
+      <div class="desc-fila">
+        <span>${etiquetas[k] || k}</span>
+        <b>${miles(v)}</b>
+        <b style="color:var(--suave);width:44px;text-align:right">${(100*v/total).toFixed(1)}%</b>
+      </div>
+      <div class="desc-barra"><i style="width:${100*v/max}%"></i></div>`).join('');
+}
+
+async function refrescar() {
+  try {
+    const [b, s] = await Promise.all([
+      fetch(`/api/balance?limite=60&ordenar_por=${orden}`).then(r => r.json()),
+      fetch('/api/salud').then(r => r.json())
+    ]);
+
+    $('c-inst').textContent = s.instancia || '—';
+    const aceptadas = s.mongo?.ordenes_crudas || 0;
+    const descartadas = s.mongo?.descartes_total || 0;
+    $('c-ordenes').textContent = miles(aceptadas);
+    $('c-desc').textContent = miles(descartadas);
+    // Debe rondar la TASA_IMPERFECCIONES del generador (2% por defecto). Si se
+    // desvía mucho, o la limpieza descarta de más o el generador ensucia de más.
+    const totalVisto = aceptadas + descartadas;
+    $('c-tasa').textContent = totalVisto ? (100 * descartadas / totalVisto).toFixed(2) + '%' : '—';
+
+    pintarDescartes(s.mongo?.descartes);
+
+    const filas = b.acciones || [];
+    $('vacio').style.display = filas.length ? 'none' : 'block';
+
+    const volumen = filas.reduce((a, f) => a + (f.volumen_total || 0), 0);
+    const neta = filas.reduce((a, f) => a + (f.exposicion_neta || 0), 0);
+    const masDesc = [...filas].sort((x, y) => Math.abs(y.sesgo||0) - Math.abs(x.sesgo||0))[0];
+
+    $('k-acciones').textContent = filas.length;
+    $('k-volumen').textContent = dinero(volumen);
+    $('k-neta').textContent = dinero(neta);
+    $('k-neta').className = neta >= 0 ? 'compra' : 'venta';
+    $('k-top').textContent = masDesc ? `${masDesc.symbol} (${masDesc.sesgo.toFixed(2)})` : '—';
+
+    // Escala común para todas las barras: si cada fila se normalizara contra
+    // sí misma, todas se verían iguales y la comparación entre acciones —que
+    // es el objetivo del ranking— desaparecería.
+    const maxLado = Math.max(...filas.map(f => Math.max(f.total_compra||0, f.total_venta||0)), 1);
+
+    $('tabla').innerHTML = filas.map(a => {
+      const n = a.exposicion_neta || 0;
+      const c = 50 * (a.total_compra||0) / maxLado;
+      const v = 50 * (a.total_venta||0) / maxLado;
+      return `<tr onclick="location.href='/panel/detalle.html?symbol=${a.symbol}'">
+        <td class="sim">${a.symbol}</td>
+        <td><div class="div"><i class="v" style="width:${v}%"></i><i class="c" style="width:${c}%"></i><span class="centro"></span></div></td>
+        <td class="num">${dinero(a.volumen_total)}</td>
+        <td class="num ${n >= 0 ? 'compra' : 'venta'}">${dinero(n)}</td>
+        <td class="num ${(a.sesgo||0) >= 0 ? 'compra' : 'venta'}">${(a.sesgo ?? 0).toFixed(3)}</td>
+        <td class="num">${miles(a.n_ordenes)}</td>
+      </tr>`;
+    }).join('');
+
+    $('simbolos').innerHTML = filas.map(a => `<option value="${a.symbol}">`).join('');
+  } catch (e) {
+    $('c-inst').textContent = 'sin conexión';
+  }
+}
+
+async function cargarReconciliacion() {
+  try {
+    const r = await fetch('/api/reconciliacion').then(x => x.json());
+    if (!r || r.sin_datos) return;
+    const ok = r.coinciden;
+    $('reconciliacion').innerHTML = `
+      <div style="color:${ok ? 'var(--compra)' : 'var(--aviso)'};font-weight:600;margin-bottom:6px">
+        ${ok ? '✓ Coinciden' : '⚠ ' + r.n_diferencias + ' diferencias'}
+      </div>
+      <div>Consumer: <b style="color:var(--texto)">${miles(r.ordenes_incremental)}</b> órdenes</div>
+      <div>Spark: <b style="color:var(--texto)">${miles(r.ordenes_spark)}</b> órdenes</div>
+      <div style="margin-top:6px;font-size:11px">${new Date(r.ejecutado_en).toLocaleString('es')}</div>`;
+  } catch (e) { /* el endpoint puede no tener datos aún */ }
+}
+
+refrescar(); cargarReconciliacion();
+setInterval(refrescar, 3000);
+setInterval(cargarReconciliacion, 15000);
+</script>
+</body>
+</html>

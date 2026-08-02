@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<!--
+  Generador de órdenes — interfaz de operación.
+
+  Sin librerías: HTML + fetch + CSS, un solo archivo. Es la misma decisión que
+  en el resto del proyecto (ADR-011): cada dependencia es algo más que puede
+  fallar en la demo y algo más que hay que saber explicar.
+
+  Diseño clave: el lote NO se construye en el navegador. El navegador manda
+  `POST /api/ordenes/lote?n=50000` y el servidor genera y publica. Construir
+  50 000 objetos en JavaScript y mandarlos en un POST mediría la velocidad de
+  Chrome, no la del pipeline.
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Generador de Órdenes — Bolsa de Valores</title>
+<style>
+  :root {
+    --fondo: #0d1117; --panel: #161b22; --borde: #30363d;
+    --texto: #e6edf3; --suave: #8b949e;
+    --compra: #3fb950; --venta: #f85149; --acento: #58a6ff; --aviso: #d29922;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--fondo); color: var(--texto);
+    font: 14px/1.5 ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  }
+  header {
+    padding: 18px 24px; border-bottom: 1px solid var(--borde);
+    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+  }
+  h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  .cinta { margin-left: auto; display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; }
+  .cinta div { color: var(--suave); }
+  .cinta b { color: var(--texto); font-variant-numeric: tabular-nums; }
+  nav a {
+    color: var(--acento); text-decoration: none; font-size: 13px;
+    border: 1px solid var(--borde); padding: 5px 12px; border-radius: 6px;
+  }
+  nav a:hover { border-color: var(--acento); }
+
+  main { padding: 24px; display: grid; gap: 18px; grid-template-columns: 1fr 1fr; max-width: 1400px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+
+  section {
+    background: var(--panel); border: 1px solid var(--borde);
+    border-radius: 10px; padding: 18px;
+  }
+  section h2 { font-size: 13px; margin: 0 0 4px; text-transform: uppercase; letter-spacing: .06em; }
+  .nota { color: var(--suave); font-size: 12px; margin: 0 0 14px; }
+
+  button {
+    background: #21262d; color: var(--texto); border: 1px solid var(--borde);
+    padding: 9px 16px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 500;
+  }
+  button:hover:not(:disabled) { border-color: var(--acento); background: #262c36; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.principal { background: #1f6feb; border-color: #1f6feb; }
+  button.principal:hover:not(:disabled) { background: #2f7ffb; }
+  button.pico { background: #8957e5; border-color: #8957e5; }
+  button.pico:hover:not(:disabled) { background: #9a6ef0; }
+
+  .fila { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  input, select {
+    background: #0d1117; color: var(--texto); border: 1px solid var(--borde);
+    padding: 8px 10px; border-radius: 6px; font-size: 13px;
+  }
+  input[type=number] { width: 120px; }
+  label { font-size: 12px; color: var(--suave); display: block; margin-bottom: 4px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--borde); }
+  th { color: var(--suave); font-weight: 500; text-transform: uppercase; font-size: 10px; letter-spacing: .05em; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .scroll { max-height: 300px; overflow-y: auto; }
+
+  pre {
+    background: #010409; border: 1px solid var(--borde); border-radius: 6px;
+    padding: 12px; font-size: 11.5px; overflow-x: auto; margin: 12px 0 0;
+    max-height: 260px; overflow-y: auto;
+  }
+  .compra { color: var(--compra); } .venta { color: var(--venta); }
+  .destacado { color: var(--acento); font-weight: 600; }
+  .aviso { color: var(--aviso); }
+  .barra { height: 6px; background: #21262d; border-radius: 3px; overflow: hidden; }
+  .barra > i { display: block; height: 100%; background: var(--acento); }
+  .metricas { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; margin-top: 14px; }
+  .metrica { background: #0d1117; border: 1px solid var(--borde); border-radius: 8px; padding: 10px 12px; }
+  .metrica span { display: block; font-size: 10.5px; color: var(--suave); text-transform: uppercase; letter-spacing: .05em; }
+  .metrica b { font-size: 19px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Generador de Órdenes</h1>
+  <nav><a href="/panel/">Ver dashboard →</a></nav>
+  <div class="cinta">
+    <div>Instancia: <b id="c-instancia">—</b></div>
+    <div>Hora sesión: <b id="c-hora">—</b></div>
+    <div>Mult. volumen: <b id="c-mult">—</b></div>
+    <div>Confirmadas Kafka: <b id="c-kafka">—</b></div>
+  </div>
+</header>
+
+<main>
+
+  <!-- ------------------------------------------------------------------ -->
+  <section>
+    <h2>Envío individual</h2>
+    <p class="nota">
+      Una orden = un <code>produce()</code> + un <code>flush()</code>.
+      Cada orden paga su propia ida y vuelta al broker: es la línea base contra
+      la que se compara el envío por lotes.
+    </p>
+
+    <div class="fila">
+      <button class="principal" id="b-una">Enviar 1 orden aleatoria</button>
+      <button id="b-diez">Enviar 10 seguidas</button>
+      <button id="b-auto">▶ Flujo continuo</button>
+    </div>
+
+    <details style="margin-top:14px">
+      <summary style="cursor:pointer;color:var(--suave);font-size:12px">Enviar una orden manual</summary>
+      <div class="fila" style="margin-top:10px">
+        <div><label>Acción</label><select id="m-symbol"></select></div>
+        <div><label>Tipo</label>
+          <select id="m-tipo"><option>COMPRA</option><option>VENTA</option></select>
+        </div>
+        <div><label>Cantidad</label><input type="number" id="m-cantidad" value="100"></div>
+        <div><label>Precio</label><input type="number" id="m-precio" step="0.01" value="100.00"></div>
+        <div style="align-self:flex-end"><button id="b-manual">Enviar</button></div>
+      </div>
+      <p class="nota" style="margin-top:10px">
+        La API acepta valores inválidos aquí (cantidad 0 o negativa, precio vacío)
+        y los publica igual: la validación es permisiva por diseño (ADR-005).
+        Pruébalo y míralo aparecer como descarte en el dashboard.
+      </p>
+    </details>
+
+    <div class="metricas">
+      <div class="metrica"><span>Enviadas (sesión)</span><b id="m-total">0</b></div>
+      <div class="metrica"><span>Latencia media</span><b id="m-latencia">—</b></div>
+      <div class="metrica"><span>Órdenes/s individual</span><b id="m-tput-ind">—</b></div>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------------ -->
+  <section>
+    <h2>Envío por lotes — pico de carga</h2>
+    <p class="nota">
+      N órdenes, <b>un solo</b> <code>flush()</code>. El servidor las genera y
+      encola; <code>linger.ms</code> y <code>batch.size</code> las agrupan en
+      pocas peticiones al broker. Aquí es donde se mide la diferencia real.
+    </p>
+
+    <div class="fila">
+      <button data-n="1000">1 000</button>
+      <button data-n="10000">10 000</button>
+      <button class="pico" data-n="50000">50 000 — pico</button>
+      <input type="number" id="n-libre" placeholder="N" min="1" max="200000">
+      <button id="b-libre">Enviar N</button>
+    </div>
+
+    <div class="barra" style="margin-top:14px"><i id="progreso" style="width:0"></i></div>
+
+    <div class="metricas">
+      <div class="metrica"><span>Último lote</span><b id="l-n">—</b></div>
+      <div class="metrica"><span>Duración</span><b id="l-seg">—</b></div>
+      <div class="metrica"><span>Órdenes/s</span><b id="l-tput" class="destacado">—</b></div>
+      <div class="metrica"><span>Ventaja vs. individual</span><b id="l-ratio">—</b></div>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------------ -->
+  <section style="grid-column: 1 / -1">
+    <h2>Universo de acciones — concentración tipo Pareto</h2>
+    <p class="nota">
+      El <b id="u-top">—</b> del volumen se concentra en 8 de
+      <b id="u-n">—</b> símbolos. Esta concentración es la razón técnica del
+      <i>hashed sharding</i>: con particionamiento por rangos, varias de estas
+      mega-caps caerían en el mismo shard y se crearía un <i>hot shard</i>.
+    </p>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th>Símbolo</th><th>Nombre</th><th>Sector</th>
+          <th class="num">Peso %</th><th class="num">Precio vivo</th>
+        </tr></thead>
+        <tbody id="u-tabla"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------------ -->
+  <section style="grid-column: 1 / -1">
+    <h2>Registro</h2>
+    <p class="nota">Cada línea es una respuesta real de la API, con la instancia que la atendió.</p>
+    <pre id="registro">Listo. Envía una orden para empezar.</pre>
+  </section>
+
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmt = n => n === null || n === undefined ? '—' : n.toLocaleString('es');
+
+let enviadasInd = 0, sumaLatencia = 0, tputIndividual = null, auto = null;
+
+function log(txt, clase) {
+  const p = $('registro');
+  const hora = new Date().toLocaleTimeString('es');
+  const linea = clase ? `<span class="${clase}">${txt}</span>` : txt;
+  p.innerHTML = `[${hora}] ${linea}\n` + p.innerHTML;
+  if (p.innerHTML.length > 40000) p.innerHTML = p.innerHTML.slice(0, 40000);
+}
+
+async function api(ruta, opciones) {
+  const r = await fetch(ruta, opciones);
+  const cuerpo = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(cuerpo.detalle || cuerpo.detail || r.statusText);
+  // La instancia viene en cabecera Y en cuerpo: la cabecera sobrevive aunque
+  // el cuerpo cambie de forma.
+  cuerpo._instancia = r.headers.get('X-Instancia') || cuerpo.instancia;
+  return cuerpo;
+}
+
+// ---------- envío individual ----------
+async function enviarUna(cuerpo) {
+  const opciones = cuerpo
+    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) }
+    : { method: 'POST' };
+  const r = await api('/api/ordenes', opciones);
+  const o = r.orden || {};
+  enviadasInd++; sumaLatencia += (r.latencia_ms || 0);
+  $('m-total').textContent = fmt(enviadasInd);
+  $('m-latencia').textContent = (sumaLatencia / enviadasInd).toFixed(1) + ' ms';
+  // Throughput individual = 1000 / latencia media. Es la línea base honesta:
+  // mide el coste de una orden que espera confirmación.
+  tputIndividual = 1000 / (sumaLatencia / enviadasInd);
+  $('m-tput-ind').textContent = tputIndividual.toFixed(0);
+
+  const clase = o.tipo === 'COMPRA' ? 'compra' : o.tipo === 'VENTA' ? 'venta' : 'aviso';
+  log(`${r._instancia} · ${o.tipo || '¿?'} ${fmt(o.cantidad)} ${o.symbol || '¿sin symbol?'} @ ${o.precio} = $${fmt(o.monto)} · ${r.latencia_ms} ms`, clase);
+  return r;
+}
+
+$('b-una').onclick = () => enviarUna().catch(e => log('ERROR: ' + e.message, 'venta'));
+
+$('b-diez').onclick = async () => {
+  for (let i = 0; i < 10; i++) await enviarUna().catch(e => log('ERROR: ' + e.message, 'venta'));
+};
+
+$('b-auto').onclick = () => {
+  if (auto) { clearInterval(auto); auto = null; $('b-auto').textContent = '▶ Flujo continuo'; return; }
+  auto = setInterval(() => enviarUna().catch(() => {}), 700);
+  $('b-auto').textContent = '⏸ Detener flujo';
+};
+
+$('b-manual').onclick = () => enviarUna({
+  symbol:   $('m-symbol').value,
+  tipo:     $('m-tipo').value,
+  cantidad: Number($('m-cantidad').value),
+  precio:   Number($('m-precio').value),
+  origen:   'web'
+}).catch(e => log('ERROR: ' + e.message, 'venta'));
+
+// ---------- envío por lotes ----------
+async function enviarLote(n) {
+  const botones = document.querySelectorAll('button');
+  botones.forEach(b => b.disabled = true);
+  $('progreso').style.width = '15%';
+  log(`Enviando lote de ${fmt(n)} órdenes...`, 'destacado');
+
+  const t0 = performance.now();
+  try {
+    const r = await api(`/api/ordenes/lote?n=${n}`, { method: 'POST' });
+    // Dos tiempos distintos, y la diferencia importa:
+    //  - r.segundos    → lo que tardó el servidor en generar + publicar
+    //  - extremo       → lo que percibe el cliente, incluida la red y Nginx
+    // El número que va a la bitácora es el extremo a extremo.
+    const extremo = (performance.now() - t0) / 1000;
+    const tput = n / extremo;
+
+    $('progreso').style.width = '100%';
+    $('l-n').textContent = fmt(r.publicadas);
+    $('l-seg').textContent = extremo.toFixed(2) + ' s';
+    $('l-tput').textContent = fmt(Math.round(tput));
+    $('l-ratio').textContent = tputIndividual ? (tput / tputIndividual).toFixed(0) + '×' : 'envía 1 individual primero';
+
+    log(`${r._instancia} · lote de ${fmt(r.publicadas)} publicado en ${extremo.toFixed(2)} s = ` +
+        `${fmt(Math.round(tput))} órdenes/s (servidor: ${r.ordenes_por_segundo}/s, sin confirmar: ${r.sin_confirmar})`, 'destacado');
+    if (r.sin_confirmar > 0) log(`AVISO: ${r.sin_confirmar} mensajes sin confirmar tras el flush.`, 'venta');
+  } catch (e) {
+    log('ERROR en lote: ' + e.message, 'venta');
+  } finally {
+    botones.forEach(b => b.disabled = false);
+    setTimeout(() => $('progreso').style.width = '0', 900);
+  }
+}
+
+document.querySelectorAll('button[data-n]').forEach(b => b.onclick = () => enviarLote(+b.dataset.n));
+$('b-libre').onclick = () => { const n = +$('n-libre').value; if (n > 0) enviarLote(n); };
+
+// ---------- universo y estado ----------
+async function cargarUniverso() {
+  const u = await api('/api/universo');
+  $('u-top').textContent = u.concentracion_top8_pct + '%';
+  $('u-n').textContent = u.n_simbolos;
+  $('c-hora').textContent = String(Math.floor(u.hora_sesion)).padStart(2, '0') + ':' +
+                            String(Math.round((u.hora_sesion % 1) * 60)).padStart(2, '0');
+  $('c-mult').textContent = u.multiplicador_actual + '×';
+
+  $('u-tabla').innerHTML = u.simbolos.map(s => `
+    <tr>
+      <td><b>${s.symbol}</b></td><td>${s.nombre}</td><td>${s.sector}</td>
+      <td class="num">${s.peso_pct}</td><td class="num">$${s.precio.toFixed(2)}</td>
+    </tr>`).join('');
+
+  if (!$('m-symbol').options.length) {
+    $('m-symbol').innerHTML = u.simbolos.map(s => `<option>${s.symbol}</option>`).join('');
+  }
+}
+
+async function cargarSalud() {
+  try {
+    const s = await api('/api/salud');
+    $('c-instancia').textContent = s.instancia;
+    $('c-kafka').textContent = fmt(s.kafka.confirmadas);
+    if (s.kafka.fallidas > 0) $('c-kafka').classList.add('aviso');
+  } catch (e) { $('c-instancia').textContent = 'sin conexión'; }
+}
+
+cargarUniverso().catch(e => log('No se pudo cargar el universo: ' + e.message, 'venta'));
+cargarSalud();
+// 3 s: suficiente para ver la hora de sesión avanzar (la sesión completa dura
+// 13 min reales) sin castigar a la API durante un pico.
+setInterval(() => { cargarUniverso().catch(() => {}); cargarSalud(); }, 3000);
+</script>
+</body>
+</html>

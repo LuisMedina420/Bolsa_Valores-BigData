@@ -1,0 +1,31 @@
+# --- Material de clase (PDFs, laboratorios, binarios de .NET) ---
+# No forma parte del entregable y pesa cientos de MB.
+Documentacion de la clase Big Data/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# --- Datos y volúmenes locales ---
+datos/
+volumenes/
+*.log
+*.parquet
+
+# --- Jars descargados para Spark (se bajan con scripts/descargar_jars.sh) ---
+spark/jars/*.jar
+
+# --- Entorno ---
+.env
+
+# --- Editores / SO ---
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+*.swp

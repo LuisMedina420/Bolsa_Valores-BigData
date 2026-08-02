@@ -1,0 +1,218 @@
+# Stack completo del proyecto. Un solo `docker compose up -d` levanta todo.
+#
+# Decisión: toda la infraestructura vive aquí (ADR-012). Esto es lo que permite
+# responder al reto en vivo "simula la caída de un nodo" con un `docker stop`
+# delante del docente, en lugar de explicar qué pasaría en teoría.
+#
+# Día 1: kafka, mongo, api-1, api-2, nginx.
+# Día 2 añade: consumer, spark, y el cluster sharded de Mongo.
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # KAFKA — modo KRaft, sin ZooKeeper.
+  # ZooKeeper está deprecado desde Kafka 3.5 y eliminado en 4.0; el mismo proceso
+  # hace de broker y de controller. Un nodo basta para la demo.
+  # ---------------------------------------------------------------------------
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: bolsa-kafka
+    ports:
+      # 9092 es interno (red de Docker). 29092 permite conectarse desde Windows,
+      # que es lo que usa scripts/prueba_carga.py cuando se corre fuera de Docker.
+      - "29092:29092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNO://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNO://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: INTERNO://kafka:9092,EXTERNO://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNO:PLAINTEXT,EXTERNO:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNO
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      # Con un solo broker todo lo interno va con replicación 1. En un cluster real
+      # serían 3 con min.insync.replicas=2 — ver ADR-004.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Retención de 24 h: suficiente para que el job de Spark reprocese todo el
+      # histórico del topic y para la demo de "matar el consumer y que se ponga al día".
+      KAFKA_LOG_RETENTION_HOURS: 24
+      # Sin esto, un typo en el nombre del topic crea un topic fantasma en silencio.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    volumes:
+      - kafka-datos:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+  # ---------------------------------------------------------------------------
+  # Servicio efímero: crea el topic con 3 particiones y termina.
+  # Se hace explícito (y no con auto-create) para que el número de particiones
+  # sea una decisión visible en el repo y no un accidente del broker.
+  # ---------------------------------------------------------------------------
+  crear-topic:
+    image: apache/kafka:3.9.0
+    container_name: bolsa-crear-topic
+    depends_on:
+      kafka:
+        condition: service_healthy
+    volumes:
+      - ./scripts/crear-topic.sh:/crear-topic.sh:ro
+    entrypoint: ["/bin/bash", "/crear-topic.sh"]
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-ordenes-bolsa}
+      KAFKA_PARTICIONES: ${KAFKA_PARTICIONES:-3}
+      KAFKA_REPLICACION: ${KAFKA_REPLICACION:-1}
+    restart: "no"
+
+  # ---------------------------------------------------------------------------
+  # MONGODB — Día 1 en nodo único.
+  # El cluster sharded (mongos + config + 2 shards) llega el Día 2 en
+  # docker-compose.sharding.yml, para no bloquear el pipeline si no arranca.
+  # ---------------------------------------------------------------------------
+  mongo:
+    image: mongo:7.0
+    container_name: bolsa-mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-datos:/data/db
+      - ./scripts/init-mongo.js:/docker-entrypoint-initdb.d/init-mongo.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # APIs — dos instancias idénticas detrás de Nginx.
+  # Son stateless a propósito: todo el estado vive en Kafka y en Mongo, así que
+  # matar una instancia no pierde nada. Esa es la base de la demo de disponibilidad.
+  # ---------------------------------------------------------------------------
+  api-1:
+    # Contexto = raíz del repo (no ./api) porque la imagen necesita también
+    # generador/ y comun/: el endpoint de lote genera las órdenes del lado del
+    # servidor, y la limpieza se comparte con el consumer.
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    container_name: bolsa-api-1
+    environment:
+      INSTANCIA: API-1
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-ordenes-bolsa}
+      MONGO_URI: mongodb://mongo:27017
+      MONGO_BD: ${MONGO_BD:-bolsa}
+      TASA_IMPERFECCIONES: ${TASA_IMPERFECCIONES:-0.02}
+    ports:
+      - "8001:8000"   # acceso directo, para comprobar que el balanceo es real
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+
+  api-2:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    container_name: bolsa-api-2
+    environment:
+      INSTANCIA: API-2
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-ordenes-bolsa}
+      MONGO_URI: mongodb://mongo:27017
+      MONGO_BD: ${MONGO_BD:-bolsa}
+      TASA_IMPERFECCIONES: ${TASA_IMPERFECCIONES:-0.02}
+    ports:
+      - "8002:8000"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------------------
+  # CONSUMER — ruta caliente: limpia, deduplica y mantiene el balance al día.
+  #
+  # Es el servicio que se apaga para la mejor demo del proyecto:
+  #   docker stop bolsa-consumer  → generar 50 000 órdenes → ver el LAG subir
+  #   docker start bolsa-consumer → ver el LAG drenar hasta 0, sin perder nada
+  # Eso demuestra en vivo que Kafka es un amortiguador, no un tubo.
+  # ---------------------------------------------------------------------------
+  consumer:
+    build:
+      context: .
+      dockerfile: consumer/Dockerfile
+    container_name: bolsa-consumer
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-ordenes-bolsa}
+      GRUPO_CONSUMIDOR: ${GRUPO_CONSUMIDOR:-grupo-balance}
+      MONGO_URI: mongodb://mongo:27017
+      MONGO_BD: ${MONGO_BD:-bolsa}
+      TAM_LOTE: ${TAM_LOTE:-500}
+      ESPERA_MAX_SEG: ${ESPERA_MAX_SEG:-1.0}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+    # Si el consumer revienta, que vuelva solo. Kafka retuvo los mensajes y el
+    # commit manual garantiza que retoma exactamente donde se quedó.
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # NGINX — round-robin sobre las dos APIs. Puerto único de entrada: 8080.
+  # `proxy_next_upstream` es lo que hace que matar api-2 no devuelva un error al
+  # navegador: Nginx reintenta contra api-1 sin que el cliente se entere.
+  # ---------------------------------------------------------------------------
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: bolsa-nginx
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api-1
+      - api-2
+
+  # ---------------------------------------------------------------------------
+  # SPARK — ruta fría: reproceso por lotes y reconciliación.
+  #
+  # `profiles` hace que NO arranque con `docker compose up`. Es un job que
+  # empieza, calcula y termina, no un servicio permanente; y arrancarlo con el
+  # stack lo dejaría corriendo contra un topic vacío.
+  #
+  # Se lanza cuando hace falta:
+  #     docker compose run --rm spark
+  # ---------------------------------------------------------------------------
+  spark:
+    build:
+      context: .
+      dockerfile: spark/Dockerfile
+    container_name: bolsa-spark
+    profiles: ["batch"]
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-ordenes-bolsa}
+      MONGO_URI: mongodb://mongo:27017
+      MONGO_BD: ${MONGO_BD:-bolsa}
+      SPARK_MASTER: local[*]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+
+volumes:
+  kafka-datos:
+  mongo-datos:

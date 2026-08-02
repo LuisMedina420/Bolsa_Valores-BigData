@@ -1,0 +1,86 @@
+# Cluster sharded de MongoDB — prueba de concepto, stack INDEPENDIENTE.
+#
+# ¿Por qué separado del stack principal y no reemplazando a `mongo`?
+#
+# Decisión de gestión de riesgo, no de arquitectura. Un cluster sharded tiene
+# cuatro procesos que deben iniciarse en el orden correcto y dos replica sets
+# que hay que iniciar a mano. Si algo de eso falla la víspera de la defensa, con
+# esta separación el pipeline principal sigue funcionando y solo se pierde la
+# demostración de sharding. Si el sharding fuera la base de datos operativa, un
+# fallo aquí dejaría el proyecto entero sin funcionar.
+#
+# Es el "Recorte 1" del plan de ejecución, aplicado por adelantado.
+#
+# Coste asumido y hay que decirlo así en la defensa: la aplicación escribe en
+# el Mongo de un solo nodo, no en este cluster. Este demuestra el MECANISMO de
+# distribución con el mismo modelo de datos y el mismo generador. Apuntar la
+# aplicación aquí es un cambio de una línea (MONGO_URI → mongodb://mongos:27017)
+# y está indicado en ADR-009.
+#
+# Uso:
+#   docker compose -f docker-compose.sharding.yml up -d
+#   docker compose -f docker-compose.sharding.yml run --rm init-sharding
+#   python scripts/demo_sharding.py
+
+services:
+
+  # --- Config server: guarda el mapa de qué chunk vive en qué shard ---
+  # Debe ser un replica set aunque sea de un solo nodo: Mongo lo exige desde la
+  # versión 3.4. Si se cae, el cluster no puede enrutar consultas nuevas.
+  configsvr:
+    image: mongo:7.0
+    container_name: shard-configsvr
+    command: mongod --configsvr --replSet cfgrs --port 27017 --bind_ip_all
+    volumes:
+      - cfg-datos:/data/db
+
+  # --- Shard 1 y 2: donde viven los datos de verdad ---
+  # En producción cada uno sería un replica set de 3 nodos (datos + alta
+  # disponibilidad). Aquí uno solo por shard: basta para demostrar la
+  # DISTRIBUCIÓN, que es lo que se evalúa, sin ahogar la laptop con 9 procesos.
+  shard1:
+    image: mongo:7.0
+    container_name: shard-1
+    command: mongod --shardsvr --replSet shard1rs --port 27017 --bind_ip_all
+    volumes:
+      - shard1-datos:/data/db
+
+  shard2:
+    image: mongo:7.0
+    container_name: shard-2
+    command: mongod --shardsvr --replSet shard2rs --port 27017 --bind_ip_all
+    volumes:
+      - shard2-datos:/data/db
+
+  # --- mongos: el router ---
+  # No guarda datos. Recibe las consultas, mira el mapa del config server y
+  # decide a qué shard van. Para la aplicación es indistinguible de un Mongo
+  # normal: esa transparencia es justamente lo que hace barato el sharding.
+  mongos:
+    image: mongo:7.0
+    container_name: shard-mongos
+    command: mongos --configdb cfgrs/configsvr:27017 --port 27017 --bind_ip_all
+    ports:
+      # 27018 en el host para no chocar con el Mongo del stack principal.
+      - "27018:27017"
+    depends_on:
+      - configsvr
+      - shard1
+      - shard2
+
+  # --- Servicio de un solo uso: inicia los replica sets y activa el sharding ---
+  init-sharding:
+    image: mongo:7.0
+    container_name: shard-init
+    volumes:
+      - ./scripts/init-sharding.sh:/init-sharding.sh:ro
+      - ./scripts/init-sharding.js:/init-sharding.js:ro
+    entrypoint: ["bash", "/init-sharding.sh"]
+    depends_on:
+      - mongos
+    restart: "no"
+
+volumes:
+  cfg-datos:
+  shard1-datos:
+  shard2-datos:

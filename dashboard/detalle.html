@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<!--
+  Detalle de una acción.
+
+  Se llega de dos formas, y las dos importan:
+   · haciendo clic en una fila del ranking
+   · escribiendo el símbolo en el buscador  →  detalle.html?symbol=TSLA
+
+  La segunda es la que responde al requisito de la defensa: "el docente elegirá
+  una acción específica en el momento". Puede pedir una que no esté en el top 10
+  del ranking, y entonces navegar por clic no sirve.
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Detalle de acción — Bolsa de Valores</title>
+<style>
+  :root {
+    --fondo:#0d1117; --panel:#161b22; --borde:#30363d; --texto:#e6edf3;
+    --suave:#8b949e; --compra:#3fb950; --venta:#f85149; --acento:#58a6ff; --aviso:#d29922;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--fondo); color:var(--texto);
+         font:14px/1.5 ui-sans-serif, system-ui, "Segoe UI", sans-serif; }
+  header { padding:16px 24px; border-bottom:1px solid var(--borde);
+           display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  h1 { font-size:17px; margin:0; font-weight:600; }
+  a.boton { color:var(--acento); text-decoration:none; font-size:13px;
+            border:1px solid var(--borde); padding:6px 12px; border-radius:6px; }
+  a.boton:hover { border-color:var(--acento); }
+  .buscador { display:flex; gap:6px; }
+  input { background:#0d1117; color:var(--texto); border:1px solid var(--borde);
+          padding:7px 10px; border-radius:6px; font-size:13px; width:190px; text-transform:uppercase; }
+  button { background:#21262d; color:var(--texto); border:1px solid var(--borde);
+           padding:7px 14px; border-radius:6px; cursor:pointer; font-size:13px; }
+  button:hover { border-color:var(--acento); }
+  .cinta { margin-left:auto; font-size:12px; color:var(--suave); }
+  .cinta b { color:var(--texto); }
+
+  main { padding:22px 24px; max-width:1400px; display:grid; gap:16px;
+         grid-template-columns: 1fr 1fr; }
+  @media (max-width:1000px){ main { grid-template-columns:1fr; } }
+  section { background:var(--panel); border:1px solid var(--borde); border-radius:10px; padding:18px; }
+  section h2 { font-size:12px; margin:0 0 14px; text-transform:uppercase;
+               letter-spacing:.06em; color:var(--suave); font-weight:600; }
+  .ancho { grid-column:1 / -1; }
+
+  .titulo { display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; }
+  .titulo .sim { font-size:34px; font-weight:700; letter-spacing:-.02em; }
+  .titulo .nom { color:var(--suave); font-size:15px; }
+
+  .metricas { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .metrica { background:#0d1117; border:1px solid var(--borde); border-radius:8px; padding:12px 14px; }
+  .metrica span { display:block; font-size:10px; color:var(--suave); text-transform:uppercase; letter-spacing:.05em; }
+  .metrica b { font-size:22px; font-variant-numeric:tabular-nums; }
+  .metrica small { color:var(--suave); font-size:11px; }
+  .compra { color:var(--compra); } .venta { color:var(--venta); }
+
+  .balanza { margin:18px 0 6px; }
+  .balanza .barra { display:flex; height:32px; border-radius:6px; overflow:hidden; background:#0d1117; }
+  .balanza .barra i { display:block; }
+  .balanza .barra i.c { background:var(--compra); }
+  .balanza .barra i.v { background:var(--venta); }
+  .balanza .pies { display:flex; justify-content:space-between; font-size:12px; margin-top:6px; }
+
+  /* Aguja del sesgo: sitúa la acción en el eje venta pura ↔ compra pura.
+     Un solo número entre -1 y +1 comunica el desequilibrio mejor que dos
+     totales, y hace comparables acciones de tamaños muy distintos. */
+  .eje { position:relative; height:8px; background:linear-gradient(90deg,var(--venta),#30363d,var(--compra));
+         border-radius:4px; margin:14px 0 4px; }
+  .eje .aguja { position:absolute; top:-5px; width:3px; height:18px; background:#fff; border-radius:2px; }
+  .eje-pies { display:flex; justify-content:space-between; font-size:10.5px; color:var(--suave); }
+
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th,td { text-align:left; padding:6px 9px; border-bottom:1px solid var(--borde); }
+  th { color:var(--suave); font-size:10px; text-transform:uppercase; letter-spacing:.05em; font-weight:500; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .scroll { max-height:420px; overflow-y:auto; }
+  .marca { font-size:10px; color:var(--aviso); border:1px solid var(--aviso);
+           border-radius:3px; padding:0 4px; margin-left:5px; }
+  .nota { color:var(--suave); font-size:11.5px; line-height:1.55; margin:14px 0 0; }
+  .error { padding:40px; text-align:center; color:var(--suave); }
+  .error b { color:var(--texto); display:block; font-size:16px; margin-bottom:8px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1 id="h-titulo">Detalle de acción</h1>
+  <form class="buscador" id="f-buscar">
+    <input id="q" placeholder="Otra acción (ej. NVDA)" autocomplete="off">
+    <button type="submit">Ver</button>
+  </form>
+  <a class="boton" href="/panel/">← Ranking</a>
+  <a class="boton" href="/generador/">Generador</a>
+  <div class="cinta">Instancia: <b id="c-inst">—</b></div>
+</header>
+
+<main id="contenido"></main>
+
+<script>
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const SYMBOL = (params.get('symbol') || 'AAPL').toUpperCase();
+
+const dinero = n => {
+  const v = Math.abs(n || 0); const s = n < 0 ? '-' : '';
+  if (v >= 1e9) return s + '$' + (v/1e9).toFixed(2) + ' MM';
+  if (v >= 1e6) return s + '$' + (v/1e6).toFixed(2) + ' M';
+  if (v >= 1e3) return s + '$' + (v/1e3).toFixed(1) + ' K';
+  return s + '$' + v.toFixed(2);
+};
+const miles = n => (n || 0).toLocaleString('es');
+
+$('f-buscar').onsubmit = e => {
+  e.preventDefault();
+  const s = $('q').value.trim().toUpperCase();
+  if (s) location.href = `/panel/detalle.html?symbol=${encodeURIComponent(s)}`;
+};
+
+function pintarError(mensaje) {
+  $('contenido').innerHTML = `
+    <section class="ancho"><div class="error">
+      <b>${SYMBOL}</b>${mensaje}
+      <div style="margin-top:16px"><a class="boton" href="/panel/">Volver al ranking</a></div>
+    </div></section>`;
+}
+
+async function cargar() {
+  let d, univ;
+  try {
+    const r = await fetch(`/api/balance/${SYMBOL}`);
+    if (r.status === 404) {
+      pintarError('No hay órdenes registradas para esta acción todavía.<br>Genera más carga desde el generador o prueba con otro símbolo.');
+      return;
+    }
+    d = await r.json();
+    $('c-inst').textContent = r.headers.get('X-Instancia') || d.instancia || '—';
+  } catch (e) {
+    pintarError('No se pudo consultar la API: ' + e.message);
+    return;
+  }
+
+  try { univ = await fetch('/api/universo').then(r => r.json()); } catch (e) { univ = {simbolos: []}; }
+  const info = (univ.simbolos || []).find(s => s.symbol === SYMBOL) || {};
+
+  document.title = `${SYMBOL} — Balance de Exposición`;
+  $('h-titulo').textContent = SYMBOL;
+
+  const compra = d.total_compra || 0, venta = d.total_venta || 0;
+  const total = compra + venta || 1;
+  const pc = 100 * compra / total, pv = 100 * venta / total;
+  const sesgo = d.sesgo ?? 0;
+  // El sesgo va de -1 a +1; se mapea a 0-100% del ancho del eje.
+  const pos = ((sesgo + 1) / 2) * 100;
+
+  $('contenido').innerHTML = `
+    <section class="ancho">
+      <div class="titulo">
+        <span class="sim">${SYMBOL}</span>
+        <span class="nom">${info.nombre || ''} ${info.sector ? '· ' + info.sector : ''}</span>
+        ${info.precio ? `<span class="nom">Precio vivo: <b style="color:var(--texto)">$${info.precio.toFixed(2)}</b></span>` : ''}
+      </div>
+
+      <div class="balanza">
+        <div class="barra">
+          <i class="c" style="width:${pc}%"></i>
+          <i class="v" style="width:${pv}%"></i>
+        </div>
+        <div class="pies">
+          <span class="compra">Compras ${dinero(compra)} · ${pc.toFixed(1)}%</span>
+          <span class="venta">${pv.toFixed(1)}% · Ventas ${dinero(venta)}</span>
+        </div>
+      </div>
+
+      <div class="eje"><div class="aguja" style="left:calc(${pos}% - 1.5px)"></div></div>
+      <div class="eje-pies"><span>−1 · venta pura</span><span>0 · equilibrio</span><span>+1 · compra pura</span></div>
+    </section>
+
+    <section>
+      <h2>Métricas</h2>
+      <div class="metricas">
+        <div class="metrica"><span>Exposición neta</span>
+          <b class="${(d.exposicion_neta||0) >= 0 ? 'compra' : 'venta'}">${dinero(d.exposicion_neta)}</b>
+          <small>compras − ventas</small></div>
+        <div class="metrica"><span>Volumen total</span>
+          <b>${dinero(d.volumen_total)}</b><small>compras + ventas</small></div>
+        <div class="metrica"><span>Sesgo</span>
+          <b class="${sesgo >= 0 ? 'compra' : 'venta'}">${sesgo.toFixed(4)}</b>
+          <small>neta / volumen</small></div>
+        <div class="metrica"><span>Órdenes</span>
+          <b>${miles(d.n_ordenes)}</b><small>aceptadas tras limpieza</small></div>
+      </div>
+      <p class="nota">
+        La <b>exposición neta</b> es la posición direccional de la plataforma en
+        esta acción: positiva significa que el conjunto de inversores está largo.
+        El <b>sesgo</b> la normaliza por tamaño, y por eso permite comparar una
+        acción de 10 M con una de 50 K — sin él, el ranking lo dominarían
+        siempre las más líquidas por volumen y no por desequilibrio.
+      </p>
+    </section>
+
+    <section>
+      <h2>Órdenes recientes</h2>
+      <div class="scroll"><table>
+        <thead><tr>
+          <th>Hora</th><th>Tipo</th><th class="num">Cantidad</th>
+          <th class="num">Precio</th><th class="num">Monto</th><th>Inversor</th>
+        </tr></thead>
+        <tbody id="feed"><tr><td colspan="6" style="color:var(--suave)">Cargando…</td></tr></tbody>
+      </table></div>
+      <p class="nota">
+        Consulta servida por el índice compuesto <code>(symbol, timestamp desc)</code>.
+        Sin él, Mongo escanearía la colección entera en cada refresco.
+      </p>
+    </section>`;
+
+  cargarFeed();
+}
+
+async function cargarFeed() {
+  try {
+    const r = await fetch(`/api/ordenes/${SYMBOL}?limite=60`).then(x => x.json());
+    const filas = r.ordenes || [];
+    if (!filas.length) {
+      $('feed').innerHTML = '<tr><td colspan="6" style="color:var(--suave)">Sin órdenes recientes.</td></tr>';
+      return;
+    }
+    $('feed').innerHTML = filas.map(o => {
+      const hora = (o.timestamp || '').replace('T', ' ').slice(11, 23);
+      // La marca avisa de que ese timestamp NO es el original: llegó
+      // malformado y la limpieza lo sustituyó por la hora de ingesta.
+      // Mostrarlo en vez de ocultarlo es parte de la trazabilidad.
+      const marca = o.timestamp_corregido ? '<span class="marca">ts corregido</span>' : '';
+      return `<tr>
+        <td>${hora}${marca}</td>
+        <td class="${o.tipo === 'COMPRA' ? 'compra' : 'venta'}">${o.tipo}</td>
+        <td class="num">${miles(o.cantidad)}</td>
+        <td class="num">$${(o.precio||0).toFixed(2)}</td>
+        <td class="num">${dinero(o.monto)}</td>
+        <td style="color:var(--suave)">${o.id_inversor || ''}</td>
+      </tr>`;
+    }).join('');
+  } catch (e) {
+    $('feed').innerHTML = `<tr><td colspan="6" style="color:var(--venta)">Error: ${e.message}</td></tr>`;
+  }
+}
+
+cargar();
+setInterval(cargar, 4000);
+</script>
+</body>
+</html>
