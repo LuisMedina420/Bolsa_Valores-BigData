@@ -33,14 +33,22 @@ RUN set -eux; \
     curl -fsSLO ${M2}/org/apache/kafka/kafka-clients/${KAFKA_CLIENTS_V}/kafka-clients-${KAFKA_CLIENTS_V}.jar; \
     curl -fsSLO ${M2}/org/apache/commons/commons-pool2/${COMMONS_POOL_V}/commons-pool2-${COMMONS_POOL_V}.jar
 
-RUN pip install --no-cache-dir pymongo==4.10.1 pydantic==2.10.4
+RUN pip install --no-cache-dir pymongo==4.10.1
 
-# comun/ va dentro: el job usa la MISMA limpiar_orden() que el consumer, que es
-# lo que hace significativa la reconciliación (ADR-010).
+# comun/ va dentro aunque el job ya no importe limpiar_orden(): sirve de
+# referencia al lado del código para poder cotejar que las reglas nativas de
+# spark/job_balance.py siguen correspondiéndose con las del consumer.
 COPY comun/ /app/comun/
 COPY spark/ /app/spark/
 
 ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
 
-CMD ["/opt/spark/bin/spark-submit", "--master", "local[*]", "/app/spark/job_balance.py"]
+# --driver-memory 2g: en modo local[*] el driver ES el ejecutor, así que toda
+# la agregación ocurre en su heap. Con el valor por defecto (1g) el shuffle de
+# dropDuplicates sobre cientos de miles de filas queda muy justo.
+CMD ["/opt/spark/bin/spark-submit", \
+     "--master", "local[*]", \
+     "--driver-memory", "2g", \
+     "--conf", "spark.ui.showConsoleProgress=false", \
+     "/app/spark/job_balance.py"]

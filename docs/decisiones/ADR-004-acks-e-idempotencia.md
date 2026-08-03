@@ -94,8 +94,10 @@ red interno.
 
 **En contra (aceptado)**
 
-- Mayor latencia por orden en el envío individual. Está medida en
-  `docs/pruebas_carga.md` y es el argumento cuantitativo a favor del lote.
+- Mayor latencia por orden en el envío individual: **44 órdenes/s** frente a
+  **3 578/s** por lotes, 81× de diferencia (medido, ver `docs/bitacora.md`). Es
+  el coste de `acks=all` + un `flush()` por mensaje, y es el argumento
+  cuantitativo a favor del lote.
 - La idempotencia solo cubre el tramo productor → broker. Si la API muere
   **antes** del `flush()`, esas órdenes se pierden y ninguna configuración de
   Kafka lo evita. Es el coste explícito del envío por lotes (ADR-005), y es

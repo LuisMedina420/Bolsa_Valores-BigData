@@ -22,9 +22,10 @@ la colección, cambiarla exige volcar y recargar los datos.
 
 Aquí es donde la decisión del generador (ADR-003) y la del sharding se tocan.
 
-El generador emite con distribución Pareto: 8 de 40 símbolos concentran el 80%
-del volumen. Con **sharding por rangos** sobre `symbol`, Mongo reparte por
-intervalos alfabéticos:
+El generador emite con distribución Pareto: 8 de 42 símbolos concentran el
+**79,2% del volumen** (medido sobre 52 200 órdenes, ver `docs/bitacora.md`). Con
+**sharding por rangos** sobre `symbol`, Mongo reparte por intervalos
+alfabéticos:
 
 ```
 shard1: [AAPL … MSFT]     ← AAPL, AMD, AMZN, GOOGL, META, MSFT

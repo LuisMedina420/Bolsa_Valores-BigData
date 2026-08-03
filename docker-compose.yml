@@ -15,21 +15,40 @@ services:
   # hace de broker y de controller. Un nodo basta para la demo.
   # ---------------------------------------------------------------------------
   kafka:
-    image: apache/kafka:3.9.0
+    # confluentinc/cp-kafka y no apache/kafka.
+    #
+    # Las dos imágenes aceptan variables `KAFKA_*`, pero sus entrypoints no son
+    # equivalentes. Con apache/kafka y nombres de listener personalizados
+    # (INTERNO/EXTERNO), `KAFKA_ADVERTISED_LISTENERS` no se aplicaba y Kafka
+    # caía de vuelta a `listeners`, que contiene 0.0.0.0:
+    #     advertised.listeners cannot use the nonroutable meta-address 0.0.0.0
+    # El entrypoint de Confluent sí respeta los nombres personalizados, y su
+    # ruta de datos es /var/lib/kafka/data, que es la que monta el volumen.
+    image: confluentinc/cp-kafka:7.7.1
     container_name: bolsa-kafka
     ports:
       # 9092 es interno (red de Docker). 29092 permite conectarse desde Windows,
       # que es lo que usa scripts/prueba_carga.py cuando se corre fuera de Docker.
       - "29092:29092"
     environment:
+      # Las imágenes de Confluent en modo KRaft exigen un CLUSTER_ID explícito.
+      # Fijo y no aleatorio: así, al reiniciar el stack, el log existente en el
+      # volumen sigue siendo válido en lugar de quedar huérfano.
+      CLUSTER_ID: bolsa-valores-kraft-01
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_LISTENERS: INTERNO://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNO://0.0.0.0:29092
+      # Estas son las direcciones que el broker le DICE al cliente que use, y
+      # por eso no pueden ser 0.0.0.0: "escucho en todas mis interfaces" no es
+      # una dirección a la que nadie pueda conectarse.
+      #   · INTERNO://kafka:9092    → desde otros contenedores (nombre de servicio)
+      #   · EXTERNO://localhost:29092 → desde Windows (puerto publicado)
       KAFKA_ADVERTISED_LISTENERS: INTERNO://kafka:9092,EXTERNO://localhost:29092
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNO:PLAINTEXT,EXTERNO:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: INTERNO
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
       # Con un solo broker todo lo interno va con replicación 1. En un cluster real
       # serían 3 con min.insync.replicas=2 — ver ADR-004.
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
@@ -44,7 +63,9 @@ services:
     volumes:
       - kafka-datos:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      # En las imágenes de Confluent los binarios están en el PATH y sin la
+      # extensión .sh (`kafka-topics`, no `/opt/kafka/bin/kafka-topics.sh`).
+      test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list || exit 1"]
       interval: 10s
       timeout: 10s
       retries: 12
@@ -56,7 +77,7 @@ services:
   # sea una decisión visible en el repo y no un accidente del broker.
   # ---------------------------------------------------------------------------
   crear-topic:
-    image: apache/kafka:3.9.0
+    image: confluentinc/cp-kafka:7.7.1
     container_name: bolsa-crear-topic
     depends_on:
       kafka:
@@ -165,6 +186,12 @@ services:
         condition: service_healthy
       mongo:
         condition: service_healthy
+      # Espera a que el topic EXISTA, no solo a que Kafka esté sano. Sin esto,
+      # el consumer se suscribe a un topic que aún no está creado, revienta con
+      # UNKNOWN_TOPIC_OR_PART y se reinicia en bucle hasta que aparece. Acababa
+      # funcionando, pero dejaba los logs llenos de trazas de error.
+      crear-topic:
+        condition: service_completed_successfully
     # Si el consumer revienta, que vuelva solo. Kafka retuvo los mensajes y el
     # commit manual garantiza que retoma exactamente donde se quedó.
     restart: unless-stopped

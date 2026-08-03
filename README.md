@@ -92,8 +92,8 @@ Tres escenarios: 200 órdenes individuales, lote de 1 000 y lote de 50 000.
 Conteo autoritativo de lo que entró al topic:
 
 ```bash
-docker exec bolsa-kafka /opt/kafka/bin/kafka-run-class.sh \
-  kafka.tools.GetOffsetShell --bootstrap-server localhost:9092 --topic ordenes-bolsa
+docker exec bolsa-kafka kafka-run-class kafka.tools.GetOffsetShell \
+  --bootstrap-server localhost:9092 --topic ordenes-bolsa
 ```
 
 ## Endpoints
@@ -169,7 +169,7 @@ docker start bolsa-api-2
 # LA demostración de que Kafka no pierde eventos:
 docker stop bolsa-consumer                      # 1. matar el consumer
 #    ...generar 50 000 órdenes desde el generador...
-docker exec bolsa-kafka /opt/kafka/bin/kafka-consumer-groups.sh \
+docker exec bolsa-kafka kafka-consumer-groups \
   --bootstrap-server localhost:9092 --describe --group grupo-balance   # 2. ver el LAG
 docker start bolsa-consumer                     # 3. verlo drenar hasta 0
 
@@ -177,11 +177,11 @@ docker start bolsa-consumer                     # 3. verlo drenar hasta 0
 docker compose up -d --scale api-1=3
 
 # Inspeccionar el topic
-docker exec bolsa-kafka /opt/kafka/bin/kafka-topics.sh \
+docker exec bolsa-kafka kafka-topics \
   --bootstrap-server localhost:9092 --describe --topic ordenes-bolsa
 
 # Leer mensajes crudos del topic
-docker exec bolsa-kafka /opt/kafka/bin/kafka-console-consumer.sh \
+docker exec bolsa-kafka kafka-console-consumer \
   --bootstrap-server localhost:9092 --topic ordenes-bolsa --from-beginning --max-messages 5
 
 # Volver a cero

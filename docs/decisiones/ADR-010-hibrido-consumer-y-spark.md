@@ -63,12 +63,7 @@ en orden de probabilidad:
 
 ### Decisiones internas del job
 
-- **Misma `limpiar_orden()` que el consumer**, vía UDF de Python. Una UDF es
-  más lenta que una expresión nativa de Spark (serializa cada fila entre la JVM
-  y un intérprete Python), pero reescribir las reglas en Spark SQL haría que la
-  comparación midiera la diferencia entre mis dos implementaciones en vez de
-  detectar eventos perdidos. Se paga rendimiento para que el resultado
-  signifique algo. Es también la razón práctica de ADR-011.
+- **Limpieza con Spark SQL nativo** (ver la reversión documentada abajo).
 - **`dropDuplicates(["id_orden"])`**: el equivalente en Spark del índice único.
   Hace el reproceso idempotente. Provoca un shuffle y es la operación más cara
   del job — conviene saber señalarla si preguntan por rendimiento.
@@ -79,6 +74,60 @@ en orden de probabilidad:
 - **Los jars del conector Kafka van dentro de la imagen**, no con `--packages`.
   Con `--packages`, el job descarga de Maven en tiempo de ejecución y necesita
   red justo en el momento de la demostración.
+
+## Reversión: de UDF de Python a Spark SQL nativo
+
+Fecha de la reversión: 2026-08-02. Es la decisión más instructiva del proyecto,
+porque fue correcta sobre el papel y falló al ejecutarla.
+
+**Decisión original.** El job usaba una UDF de Python que llamaba directamente a
+`comun.esquema.limpiar_orden()`, la misma función del consumer. El razonamiento:
+si Spark reimplementa las reglas por su cuenta, la reconciliación mide la
+diferencia entre mis dos implementaciones en vez de detectar eventos perdidos.
+Se aceptaba el coste de rendimiento a cambio de que el resultado significara
+algo. Era también la razón práctica de haber elegido Python en todo el stack
+(ADR-011).
+
+**Qué pasó al ejecutarlo.** El job murió durante el shuffle:
+
+```
+ERROR PythonUDFRunner: Python worker exited unexpectedly (crashed)
+java.net.SocketException: Connection reset
+Caused by: java.io.EOFException
+```
+
+Spark lanza **un proceso Python por tarea** para ejecutar una UDF y serializa
+cada fila entre la JVM y ese intérprete. Con `local[*]`, todos los núcleos
+levantando workers de Python a la vez, más el buffer del shuffle en el mismo
+heap, los procesos Python se quedaron sin memoria y el ejecutor los perdió.
+
+**Decisión nueva.** Las reglas se expresan con funciones nativas de Spark
+(`from_json`, `cast`, `filter`, `when`). Todo ocurre dentro de la JVM: ni
+serialización, ni procesos Python, ni esta clase de fallo. Además es varios
+órdenes de magnitud más rápido.
+
+**Coste asumido, sin adornos.** Las reglas de limpieza existen ahora **dos
+veces** —en `comun/esquema.py` y en `spark/job_balance.py`— y podrían divergir.
+Mitigaciones: cada filtro nativo lleva al lado el nombre del motivo de descarte
+equivalente, en el mismo orden que `limpiar_orden()`, para que la
+correspondencia sea auditable de un vistazo; y `comun/` sigue copiado dentro de
+la imagen de Spark como referencia.
+
+La reconciliación **sigue siendo útil** pero cambia de significado: ya no
+compara "dos rutas del mismo código" sino "dos implementaciones de las mismas
+reglas". Es una garantía más débil y conviene presentarla así. A cambio, ahora
+también detectaría un error en cualquiera de las dos implementaciones, cosa que
+la versión con UDF compartida no podía hacer por construcción.
+
+**Resultado medido tras la reversión** (2026-08-02): sobre 425 231 mensajes del
+topic, consumer y Spark contaron **419 314 órdenes cada uno, con diferencia 0**
+en las 42 acciones. Que dos implementaciones independientes coincidan
+exactamente es, de hecho, una verificación *más* informativa que la que daba la
+UDF compartida: valida a la vez la ingesta sin pérdidas y la equivalencia de las
+dos implementaciones de las reglas.
+
+**Lo que enseña**: una decisión de diseño que ignora las restricciones del
+motor de ejecución no es una buena decisión, por elegante que sea el argumento.
 
 ## Alternativa descartada: solo el consumer
 
@@ -110,9 +159,9 @@ menos código. Se descartó por dos razones:
 
 **En contra (aceptado)**
 
-- **Dos implementaciones del mismo cálculo que mantener.** Mitigado en parte
-  compartiendo `limpiar_orden()`, pero la agregación sí está escrita dos veces
-  (pipeline de Mongo y `groupBy` de Spark). Es deuda real.
+- **Dos implementaciones que mantener**, tanto de la limpieza (tras la
+  reversión) como de la agregación (pipeline de Mongo vs. `groupBy` de Spark).
+  Es deuda real y es el precio de tener dos capas.
 - **Spark corre en `local[*]`, no en un cluster.** Es un "cluster" de una sola
   máquina: demuestra el modelo de ejecución distribuida —particiones procesadas
   en paralelo, agregación por reducción— no una granja de servidores. Pasar a un

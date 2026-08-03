@@ -22,66 +22,106 @@ Uso:
 from __future__ import annotations
 
 import os
-import sys
 from datetime import datetime, timezone
 
 from pymongo import MongoClient
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
-from pyspark.sql.types import (
-    BooleanType, DoubleType, StringType, StructField, StructType,
-)
-
-sys.path.insert(0, "/app")
-from comun.esquema import limpiar_orden
+from pyspark.sql.types import StringType, StructField, StructType
 
 BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
 TOPIC = os.getenv("KAFKA_TOPIC", "ordenes-bolsa")
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://mongo:27017")
 MONGO_BD = os.getenv("MONGO_BD", "bolsa")
 
-# Esquema explícito para la salida de la UDF. Spark necesita conocer los tipos
-# de antemano: no puede inferirlos de una función Python, y sin esquema la UDF
-# devolvería todo como cadena.
-ESQUEMA_ORDEN = StructType([
+# ---------------------------------------------------------------------------
+# Esquema de lectura: TODO como texto, a propósito.
+# ---------------------------------------------------------------------------
+# `from_json` con un campo declarado como Double descarta la fila entera si el
+# valor no es numérico. Leyendo todo como texto y casteando después, un
+# precio="189.42" (que el generador inyecta a propósito) se recupera, y un
+# cantidad="" se convierte en null y se filtra de forma controlada. Es el
+# equivalente declarativo de la conversión tolerante de `comun/esquema.py`.
+ESQUEMA_CRUDO = StructType([
     StructField("id_orden", StringType()),
     StructField("symbol", StringType()),
     StructField("id_inversor", StringType()),
     StructField("tipo", StringType()),
-    StructField("cantidad", DoubleType()),
-    StructField("precio", DoubleType()),
-    StructField("monto", DoubleType()),
+    StructField("cantidad", StringType()),
+    StructField("precio", StringType()),
+    StructField("monto", StringType()),
     StructField("moneda", StringType()),
     StructField("timestamp", StringType()),
     StructField("origen", StringType()),
-    StructField("timestamp_corregido", BooleanType()),
 ])
 
 
-def _limpiar_json(texto: str):
-    """UDF: aplica LA MISMA `limpiar_orden()` que usa el consumer.
+def limpiar_nativo(df):
+    """Aplica las reglas de `comun.esquema.limpiar_orden()` con Spark SQL nativo.
 
-    Esta es la decisión que hace significativa la reconciliación. Reescribir las
-    reglas de limpieza en Spark SQL sería bastante más rápido (una UDF de Python
-    serializa cada fila entre la JVM y un intérprete Python), pero entonces la
-    comparación mediría la diferencia entre mis dos implementaciones en lugar de
-    detectar eventos perdidos. Se paga rendimiento a cambio de que el resultado
-    signifique algo.
+    HISTORIA DE ESTA FUNCIÓN — importante para la defensa:
 
-    Es también la razón práctica de haber elegido Python para todo el stack
-    (ADR-011): con .NET en el consumer, esta función tendría que existir dos
-    veces y coincidir exactamente.
+    La primera versión usaba una UDF de Python que llamaba directamente a
+    `limpiar_orden()`, para garantizar que consumer y Spark aplicaran
+    literalmente el mismo código (ver ADR-010). Era la decisión correcta sobre
+    el papel y falló en la práctica: Spark lanza un proceso Python por tarea
+    para ejecutar una UDF, y esos procesos murieron durante el shuffle:
+
+        ERROR PythonUDFRunner: Python worker exited unexpectedly (crashed)
+        java.net.SocketException: Connection reset
+
+    Una UDF de Python obliga a serializar cada fila entre la JVM y un intérprete
+    Python y a mantener ambos procesos vivos por tarea. Con Spark SQL nativo el
+    trabajo ocurre entero dentro de la JVM: ni serialización, ni procesos
+    Python, ni esta clase de fallo. Además es varios órdenes de magnitud más
+    rápido.
+
+    COSTE ASUMIDO, y hay que decirlo sin adornos: las reglas de limpieza existen
+    ahora DOS VECES —aquí y en `comun/esquema.py`— y podrían divergir. La
+    reconciliación sigue siendo útil (una divergencia aparecería como
+    diferencia, que es justo lo que se quiere detectar), pero ya no compara
+    "dos rutas del mismo código" sino "dos implementaciones de las mismas
+    reglas". Las reglas se enumeran abajo, una por una, para que la
+    correspondencia sea auditable.
     """
-    import json
-    try:
-        bruto = json.loads(texto)
-    except Exception:
-        return None
-    limpia, _motivo = limpiar_orden(bruto)
-    if limpia is None:
-        return None
-    limpia.pop("ingerido_en", None)   # no forma parte del esquema de salida
-    return limpia
+    return (
+        df
+        # Regla 0: JSON ilegible → from_json devuelve null y la fila se cae.
+        .select(F.from_json(F.col("json"), ESQUEMA_CRUDO).alias("o"))
+        .filter(F.col("o").isNotNull())
+        .select(
+            # Normalización: trim + upper, igual que limpiar_orden()
+            F.trim(F.col("o.id_orden")).alias("id_orden"),
+            F.upper(F.trim(F.col("o.symbol"))).alias("symbol"),
+            F.upper(F.trim(F.col("o.tipo"))).alias("tipo"),
+            # Conversión tolerante: cast devuelve null si no es numérico,
+            # en vez de lanzar. Equivale a _a_numero().
+            F.col("o.cantidad").cast("double").alias("cantidad"),
+            F.col("o.precio").cast("double").alias("precio"),
+            F.col("o.monto").cast("double").alias("monto_declarado"),
+            F.coalesce(F.col("o.id_inversor"), F.lit("DESCONOCIDO")).alias("id_inversor"),
+            F.coalesce(F.col("o.origen"), F.lit("desconocido")).alias("origen"),
+            F.col("o.timestamp").alias("timestamp"),
+        )
+        # Reglas de descarte, en el mismo orden que limpiar_orden():
+        .filter(F.col("symbol").isNotNull() & (F.col("symbol") != ""))       # sin_symbol
+        .filter(F.col("id_orden").isNotNull() & (F.col("id_orden") != ""))   # sin_id_orden
+        .filter(F.col("tipo").isin("COMPRA", "VENTA"))                       # tipo_invalido
+        .filter(F.col("cantidad").isNotNull() & (F.col("cantidad") > 0))     # cantidad_invalida
+        .filter(F.col("precio").isNotNull() & (F.col("precio") > 0))         # precio_invalido
+        # Recálculo del monto: si falta o no cuadra con cantidad × precio, se
+        # recalcula. Misma tolerancia de 0.01 que en el consumer.
+        .withColumn("calculado", F.round(F.col("cantidad") * F.col("precio"), 2))
+        .withColumn(
+            "monto",
+            F.when(
+                F.col("monto_declarado").isNull()
+                | (F.abs(F.col("monto_declarado") - F.col("calculado")) > 0.01),
+                F.col("calculado"),
+            ).otherwise(F.col("monto_declarado")),
+        )
+        .drop("monto_declarado", "calculado")
+    )
 
 
 def main() -> None:
@@ -134,17 +174,9 @@ def main() -> None:
         return
 
     # -----------------------------------------------------------------------
-    # 2. Limpiar
+    # 2. Limpiar — Spark SQL nativo, sin UDF de Python (ver limpiar_nativo)
     # -----------------------------------------------------------------------
-    udf_limpiar = F.udf(_limpiar_json, ESQUEMA_ORDEN)
-
-    limpio = (
-        crudo
-        .select(F.col("value").cast("string").alias("json"))
-        .select(udf_limpiar(F.col("json")).alias("o"))
-        .filter(F.col("o").isNotNull())
-        .select("o.*")
-    )
+    limpio = limpiar_nativo(crudo.select(F.col("value").cast("string").alias("json")))
 
     # -----------------------------------------------------------------------
     # 3. Deduplicar

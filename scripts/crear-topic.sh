@@ -12,7 +12,15 @@ TOPIC="${KAFKA_TOPIC:-ordenes-bolsa}"
 PARTICIONES="${KAFKA_PARTICIONES:-3}"
 REPLICACION="${KAFKA_REPLICACION:-1}"
 
-KT=/opt/kafka/bin/kafka-topics.sh
+# Las imágenes de Confluent traen `kafka-topics` en el PATH; las de Apache lo
+# tienen como /opt/kafka/bin/kafka-topics.sh. Se detecta cuál existe para que el
+# script funcione con cualquiera de las dos y no haya que tocarlo si se cambia
+# de imagen — que es exactamente lo que pasó una vez.
+if command -v kafka-topics >/dev/null 2>&1; then
+  KT=kafka-topics
+else
+  KT=/opt/kafka/bin/kafka-topics.sh
+fi
 
 echo "Esperando a Kafka en ${BOOTSTRAP}..."
 for i in $(seq 1 30); do

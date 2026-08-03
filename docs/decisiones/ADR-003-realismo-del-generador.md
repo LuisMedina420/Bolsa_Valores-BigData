@@ -18,7 +18,7 @@ Cinco mecanismos, cada uno con una consecuencia concreta aguas abajo:
 
 | Mecanismo | Implementación | Para qué sirve |
 |---|---|---|
-| Distribución Pareto | 40 símbolos con `peso`; muestreo con `random.choices(weights=)`. Los 8 primeros (20%) suman 80 de 100 puntos | Justifica el hashed sharding (ADR-009) |
+| Distribución Pareto | 42 símbolos con `peso`; muestreo con `random.choices(weights=)`. Los 8 primeros (19%) suman 80 de 100 puntos de peso — **medido: 79,2% del volumen real** | Justifica el hashed sharding (ADR-009) |
 | Perfil horario | Curva en U con picos en apertura y cierre; sesión de 6.5 h comprimida en 13 min reales | Hace visibles los picos durante una demo de 8 min |
 | Precio en movimiento | Caminata aleatoria multiplicativa `precio *= 1 + N(0, vol/8)`, con banda de ±35% | El detalle por acción cambia entre refrescos |
 | Sesgo por acción | Cada símbolo tiene `sesgo` ∈ [-1, 1] que desplaza la probabilidad de compra desde 0.5 | Sin esto la exposición neta tendería a 0 y el ranking quedaría plano |

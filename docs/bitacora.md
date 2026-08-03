@@ -84,16 +84,90 @@ son la misma decisión vista desde dos lados.
 
 ## Números medidos
 
-Ver `docs/pruebas_carga.md`, generado por `scripts/prueba_carga.py`.
+Medidos el 2026-08-02 en la máquina de desarrollo (Docker Desktop sobre WSL2).
+Fuente: `scripts/prueba_carga.py` → `docs/pruebas_carga.md`.
 
-| Métrica | Valor | Dónde se usa |
+### Throughput de ingesta
+
+| Escenario | Órdenes/s | Ventaja |
 |---|---|---|
-| Throughput individual | *(pendiente de medir)* | ADR-004, pregunta 1 |
-| Throughput por lotes | *(pendiente de medir)* | ADR-004, pregunta 1 |
-| Ventaja del lote | *(pendiente)* | Defensa, pregunta 1 |
-| Órdenes descartadas por categoría | *(pendiente, Día 2)* | ADR-006, criterio de procesamiento |
-| Distribución de chunks entre shards | *(pendiente, Día 2)* | ADR-009, criterio de escalabilidad |
+| Individual (200 órdenes, un `flush()` cada una) | **44** | línea base |
+| Lote de 1 000 (un solo `flush()`) | **3 578** | **81×** |
+| Lote de 50 000 (pico) | **2 894** | **66×** |
+
+**Lectura para la defensa (pregunta 1)**: la diferencia de 81× no es magia de
+Kafka. Es `linger.ms=5` + `batch.size=256KB` agrupando miles de órdenes en pocas
+peticiones al broker, más un único `flush()` en lugar de 200. En el modo
+individual cada orden paga una ida y vuelta completa con `acks=all`.
+
+**El dato interesante**: el lote de 50 000 es **más lento** (2 894/s) que el de
+1 000 (3 578/s). No es un error de medición — es que a ese volumen la cola
+interna del productor se llena y `produce()` entra en backpressure, teniendo que
+drenar confirmaciones con `poll()` antes de seguir encolando. El sistema deja de
+estar limitado por la red y pasa a estarlo por el ritmo al que el broker
+confirma. Merece la pena señalarlo antes de que lo pregunten: un pico no escala
+linealmente, y saber dónde está el techo es más valioso que fingir que no existe.
+
+### Calidad de los datos (52 200 órdenes procesadas)
+
+| Categoría de descarte | Cantidad | % de descartes |
+|---|---|---|
+| Duplicados (mismo `id_orden`) | 243 | 36,7% |
+| Cantidad ≤ 0 o no numérica | 198 | 29,9% |
+| Tipo inválido | 147 | 22,2% |
+| Sin símbolo | 39 | 5,9% |
+| Precio inválido | 36 | 5,4% |
+| **Total descartado** | **663** | **1,27% del flujo** |
+
+La tasa de descarte (1,27%) es coherente con la `TASA_IMPERFECCIONES` del
+generador (2%): la diferencia es que **dos de los seis tipos de imperfección se
+recuperan en lugar de descartarse** — el timestamp malformado se corrige y se
+marca, y el precio como texto se convierte. Ese hueco entre 2% y 1,27% es la
+prueba de que la limpieza no se limita a tirar todo lo raro.
+
+### Distribución del generador
+
+| Métrica | Valor |
+|---|---|
+| Símbolos en el universo | 42 |
+| Concentración del top 8 (19% de los símbolos) | **79,2% del volumen** |
+| Acción más desequilibrada observada | LCID (sesgo −0,63) |
+
+El 79,2% confirma el Pareto por diseño (ADR-003) y es el argumento cuantitativo
+del hashed sharding (ADR-009).
+
+### Reconciliación consumer vs. Spark (2026-08-02)
+
+| Métrica | Valor |
+|---|---|
+| Mensajes en el topic | 425 231 |
+| Órdenes válidas y únicas (Spark) | 419 314 |
+| Descartadas o duplicadas | 5 917 (1,39%) |
+| Órdenes contadas por el consumer | **419 314** |
+| Órdenes contadas por Spark | **419 314** |
+| **Diferencia** | **0** |
+| Acciones con balance en ambas rutas | 42 / 42 |
+
+**Este es el resultado más fuerte del proyecto.** Demuestra que el consumer no
+perdió ni un solo evento en 425 231 mensajes, y no por afirmación: una segunda
+ruta de cálculo, partiendo del log completo de Kafka y **sin compartir código
+con la primera** (ver la reversión en ADR-010), llegó exactamente al mismo
+número.
+
+Es la evidencia que respalda toda la cadena de la pregunta 3 de la guía:
+`acks=all` + idempotencia (ADR-004) → commit manual posterior a la escritura
+(ADR-007) → índice único que absorbe los reprocesos (ADR-006). Si cualquiera de
+los tres fallara, esta diferencia no sería cero.
+
+Top 3 por exposición absoluta en esa corrida: MSFT +266,1 M (sesgo 0,092),
+TSLA −174,8 M (−0,143), META +152,3 M (0,111).
+
+### Pendiente
+
+| Métrica | Estado |
+|---|---|
+| Distribución de chunks entre shards | `scripts/demo_sharding.py` |
 
 Una decisión sin número medido vale la mitad: "elegí lotes porque son más
-rápidos" es una opinión; "el individual dio X órdenes/s y el lote Y, Z veces
-más" es evidencia.
+rápidos" es una opinión; "el individual dio 44 órdenes/s y el lote 3 578, 81
+veces más" es evidencia.

@@ -50,6 +50,18 @@ la rúbrica premia el pipeline.
 - **Kafka en modo KRaft, sin ZooKeeper.** ZooKeeper está deprecado desde Kafka
   3.5 y eliminado en 4.0. El mismo proceso hace de broker y de controller: un
   contenedor menos y una dependencia menos.
+- **Imagen `confluentinc/cp-kafka` y no `apache/kafka`.** Las dos aceptan
+  variables `KAFKA_*`, lo que hace fácil creer que son intercambiables. No lo
+  son: con `apache/kafka` y nombres de listener personalizados
+  (INTERNO/EXTERNO), `KAFKA_ADVERTISED_LISTENERS` no se aplicaba y el broker
+  caía de vuelta a `listeners`, muriendo con
+  `advertised.listeners cannot use the nonroutable meta-address 0.0.0.0`.
+  Confluent respeta los nombres personalizados y usa `/var/lib/kafka/data` como
+  ruta de datos. Lección aplicable a la defensa: `advertised.listeners` son las
+  direcciones que el broker le **dice al cliente** que use, así que `0.0.0.0`
+  —"escucho en todas mis interfaces"— nunca puede ir ahí.
+  `scripts/crear-topic.sh` detecta ahora cuál de las dos convenciones de
+  binarios está disponible, para no volver a atarse a una imagen.
 - **`auto.create.topics.enable=false`.** Sin esto, un typo en el nombre del
   topic crea un topic fantasma con 1 partición y la ingesta parece funcionar
   mientras el consumer no recibe nada. El topic se crea explícitamente en

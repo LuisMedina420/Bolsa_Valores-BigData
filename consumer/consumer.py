@@ -262,6 +262,7 @@ def main() -> None:
     buffer: list = []
     ultimo_vaciado = time.time()
     t_inicio = time.time()
+    espera_topic = 0
 
     try:
         while _seguir:
@@ -269,11 +270,29 @@ def main() -> None:
 
             if msg is not None:
                 if msg.error():
-                    if msg.error().code() == KafkaError._PARTITION_EOF:
+                    codigo = msg.error().code()
+                    if codigo == KafkaError._PARTITION_EOF:
                         pass  # fin de partición: normal, no es un fallo
+                    elif codigo == KafkaError.UNKNOWN_TOPIC_OR_PART:
+                        # El topic aún no existe. Ocurre si el consumer arranca
+                        # antes que `crear-topic`. NO es fatal: se espera y se
+                        # reintenta, porque el topic va a aparecer en segundos.
+                        #
+                        # El compose ya ordena el arranque con
+                        # `service_completed_successfully`, pero esto cubre el
+                        # otro caso: que alguien borre y recree el topic con el
+                        # consumer vivo. Reventar ahí sería perder el servicio
+                        # por algo perfectamente recuperable.
+                        espera_topic += 1
+                        if espera_topic % 10 == 1:
+                            print(f"  topic '{TOPIC}' aún no disponible; esperando...", flush=True)
+                        time.sleep(1)
                     else:
                         raise KafkaException(msg.error())
                 else:
+                    if espera_topic:
+                        print(f"  topic '{TOPIC}' disponible; consumiendo.", flush=True)
+                        espera_topic = 0
                     buffer.append(msg)
 
             # Se vacía por tamaño O por tiempo. Sin el disparo por tiempo, una
