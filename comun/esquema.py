@@ -11,7 +11,22 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from pydantic import BaseModel, ConfigDict
+# pydantic solo hace falta para `OrdenEntrada`, que usa EXCLUSIVAMENTE la API.
+# La limpieza —que comparten el consumer y los scripts de análisis— no depende
+# de nada externo, y no debería: es la parte del módulo que más se reutiliza.
+#
+# Importarlo de forma condicional permite ejecutar scripts/demo_sharding.py
+# desde Windows con solo `pip install pymongo`, sin arrastrar las dependencias
+# del servidor web a la máquina de análisis.
+try:
+    from pydantic import BaseModel, ConfigDict
+    HAY_PYDANTIC = True
+except ImportError:                                    # pragma: no cover
+    HAY_PYDANTIC = False
+    BaseModel = object                                 # type: ignore[assignment]
+
+    def ConfigDict(**kwargs):                          # type: ignore[misc]
+        return kwargs
 
 
 # ---------------------------------------------------------------------------

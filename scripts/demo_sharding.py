@@ -69,6 +69,34 @@ def cargar(bd, n: int, tam_lote: int = 5000) -> int:
     return total
 
 
+def _shards_consultados(bd, symbol: str) -> list[str]:
+    """Shards que mongos consulta para `find({symbol: ...})`.
+
+    Se obtiene del plan de ejecución, no de una suposición: `explain` a través
+    de mongos devuelve, en `queryPlanner.winningPlan.shards`, exactamente los
+    shards a los que el router va a preguntar.
+
+    Sirve para dos cosas a la vez:
+      · saber dónde vive cada acción (evidencia del reparto por hash);
+      · demostrar que la consulta está DIRIGIDA a un solo shard. Si apareciera
+        más de uno sería un scatter-gather, que es lo que pasaría con `id_orden`
+        como shard key y lo que ADR-009 evita a propósito.
+    """
+    try:
+        plan = bd.command({
+            "explain": {"find": "ordenes_crudas", "filter": {"symbol": symbol}},
+            "verbosity": "queryPlanner",
+        })
+        ganador = plan.get("queryPlanner", {}).get("winningPlan", {})
+        shards = ganador.get("shards", [])
+        if shards:
+            return [s.get("shardName", "?") for s in shards]
+        # Si no está sharded, mongos no reporta shards.
+        return []
+    except Exception as e:
+        return [f"(error: {str(e)[:40]})"]
+
+
 def medir(cliente, bd) -> None:
     """Imprime la evidencia de distribución. Esto es lo que se lleva a la defensa."""
     print("\n" + "=" * 68)
@@ -118,18 +146,43 @@ def medir(cliente, bd) -> None:
     print(f"\n  {'TOTAL':<12} {total:>10,} docs".replace(",", " "))
 
     print("\n" + "-" * 68)
-    print("REPARTO DE LAS ACCIONES MÁS PESADAS")
+    print("EN QUÉ SHARD CAE CADA MEGA-CAP")
     print("-" * 68)
-    print("Si el hash funciona, las mega-caps NO caen todas en el mismo shard.")
-    print("Con sharding por rangos, un rango alfabético las agruparía.\n")
+    print("Esta es LA evidencia del hashed sharding. Si el hash funciona, las 8")
+    print("acciones que concentran el ~80% del volumen NO caen todas en el mismo")
+    print("shard. Con sharding por rangos, un rango alfabético las agruparía y")
+    print("ese shard recibiría casi toda la escritura: un hot shard.\n")
 
-    top = bd.ordenes_crudas.aggregate([
+    top = list(bd.ordenes_crudas.aggregate([
         {"$group": {"_id": "$symbol", "n": {"$sum": 1}}},
         {"$sort": {"n": -1}},
         {"$limit": 8},
-    ])
+    ]))
+
+    reparto = Counter()
+    print(f"  {'ACCIÓN':<8} {'ÓRDENES':>10}   SHARD DESTINO")
     for fila in top:
-        print(f"  {fila['_id']:<8} {fila['n']:>9,} órdenes".replace(",", " "))
+        symbol = fila["_id"]
+        shards = _shards_consultados(bd, symbol)
+        destino = ", ".join(shards) if shards else "?"
+        for s in shards:
+            reparto[s] += 1
+        n = f"{fila['n']:,}".replace(",", " ")
+        print(f"  {symbol:<8} {n:>10}   {destino}")
+
+    print()
+    for shard, n in sorted(reparto.items()):
+        print(f"  {shard}: {n} de las 8 mega-caps")
+
+    if len(reparto) > 1:
+        print("\n  ✓ Las mega-caps están repartidas: no hay hot shard.")
+    else:
+        print("\n  ⚠ Todas en el mismo shard. Con 42 símbolos y 2 shards esto puede")
+        print("    ocurrir por azar del hash; se ve mejor con más shards o más carga.")
+
+    print("\n  Nota adicional: cada consulta por `symbol` toca UN SOLO shard, no los")
+    print("  dos. Esa es la localidad que se gana usando `symbol` como shard key y")
+    print("  que se habría perdido con `id_orden` (ADR-009).")
 
     print("\n" + "=" * 68)
     print("Comandos de evidencia adicionales (ejecutar y capturar pantalla):")

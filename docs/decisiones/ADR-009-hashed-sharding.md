@@ -41,9 +41,27 @@ Con **hashed**, Mongo aplica una función hash al valor de `symbol` y reparte po
 el hash. La correlación entre el nombre de la acción y el shard de destino
 desaparece, y las mega-caps se distribuyen.
 
-`scripts/demo_sharding.py` mide esto y produce la evidencia para la defensa:
-reparto de chunks, documentos por shard y en qué shard cae cada una de las 8
-acciones más pesadas.
+`scripts/demo_sharding.py` mide esto y produce la evidencia para la defensa.
+
+**Resultado medido** (50 000 órdenes, 2026-08-02): 23 221 documentos en
+shard1rs y 26 779 en shard2rs (46,4% / 53,6%), y las 8 mega-caps repartidas
+**4 y 4** — AAPL, TSLA, GOOGL y AMD en uno; NVDA, MSFT, AMZN y META en el otro.
+Cada consulta por `symbol` se dirige además a un solo shard, confirmando que la
+localidad se conserva.
+
+El desvío de 4 puntos respecto al 50/50 exacto es esperable: solo hay 42 valores
+distintos de shard key, así que el hash no dispone de suficientes claves para
+repartirse perfectamente. Con un universo mayor convergería.
+
+**Precisión importante sobre el argumento.** Este resultado demuestra que el
+hash reparte bien; no demuestra por sí solo que el rango repartiría mal, porque
+eso no se ha medido. El argumento sólido a favor del hash no es "en este caso
+el rango habría fallado", sino que **el rango hace que el equilibrio dependa
+del accidente alfabético** de qué símbolos resultan ser los pesados. Hoy los
+líderes están repartidos por el abecedario; si mañana los cuatro más operados
+empezaran todos por A, el rango los mandaría al mismo shard y el hash seguiría
+siendo indiferente. El hash elimina la correlación entre el nombre y el
+destino, y esa independencia es la propiedad que se compra.
 
 ## Por qué `balance_exposicion` no se shardea
 

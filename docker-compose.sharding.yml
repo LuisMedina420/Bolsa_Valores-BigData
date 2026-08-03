@@ -22,6 +22,14 @@
 #   docker compose -f docker-compose.sharding.yml run --rm init-sharding
 #   python scripts/demo_sharding.py
 
+# Nombre de proyecto propio, distinto del stack principal.
+#
+# Sin esto, ambos archivos comparten el proyecto "bigdataproject" y Compose
+# considera "huérfanos" los contenedores del otro. El aviso es inofensivo, pero
+# la solución que Compose sugiere —`--remove-orphans`— BORRARÍA el pipeline
+# principal entero. Un nombre propio elimina el aviso y la trampa.
+name: bolsa-sharding
+
 services:
 
   # --- Config server: guarda el mapa de qué chunk vive en qué shard ---

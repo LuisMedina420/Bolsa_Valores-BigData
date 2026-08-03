@@ -162,11 +162,49 @@ los tres fallara, esta diferencia no sería cero.
 Top 3 por exposición absoluta en esa corrida: MSFT +266,1 M (sesgo 0,092),
 TSLA −174,8 M (−0,143), META +152,3 M (0,111).
 
+### Sharding — reparto medido (2026-08-02)
+
+Cluster: mongos + config server + 2 shards. 50 000 órdenes cargadas a través de
+mongos, insertadas a 13 524 docs/s.
+
+| Shard | Chunks | Documentos | Tamaño |
+|---|---|---|---|
+| shard1rs | 2 (50%) | 23 221 (46,4%) | 7,5 MB |
+| shard2rs | 2 (50%) | 26 779 (53,6%) | 8,7 MB |
+
+**Lectura**: el reparto es 46/54 pese a que la entrada está fuertemente sesgada
+—8 de 42 símbolos concentran el ~79% del volumen (ADR-003)—. Con sharding por
+rangos sobre `symbol`, un intervalo alfabético habría agrupado varias mega-caps
+en el mismo shard y ese shard se habría llevado la mayor parte de la escritura.
+El desvío de 4 puntos respecto al 50/50 es esperable: solo hay 42 valores
+distintos de shard key, así que el hash no tiene suficientes claves para
+repartirse perfectamente. Con más símbolos convergería.
+
+**Reparto de las 8 mega-caps** (obtenido del plan de ejecución vía `explain`):
+
+| shard1rs | shard2rs |
+|---|---|
+| AAPL, TSLA, GOOGL, AMD | NVDA, MSFT, AMZN, META |
+
+4 y 4. Además, **cada consulta por `symbol` se dirige a un solo shard**, no a
+los dos: es la localidad que se gana usando `symbol` como shard key y que se
+habría perdido con `id_orden` (ADR-009).
+
+**Matiz honesto para la defensa.** Este resultado demuestra que el hash reparte
+bien; NO demuestra por sí solo que el rango repartiría mal —eso no se ha
+medido—. El argumento correcto a favor del hash no es "el rango habría fallado
+en este caso concreto", sino que **el rango hace que el equilibrio dependa del
+accidente alfabético** de qué símbolos resultan ser los pesados. Hoy los
+líderes están repartidos por el abecedario; si mañana los cuatro más operados
+empezaran todos por A, el sharding por rangos los mandaría al mismo shard y el
+hash seguiría siendo indiferente. El hash elimina la correlación entre el
+nombre y el destino, y por eso es robusto ante cambios en la distribución.
+
 ### Pendiente
 
 | Métrica | Estado |
 |---|---|
-| Distribución de chunks entre shards | `scripts/demo_sharding.py` |
+| Pruebas de resiliencia del Día 3 | caída de nodo, escalado, lag del consumer |
 
 Una decisión sin número medido vale la mitad: "elegí lotes porque son más
 rápidos" es una opinión; "el individual dio 44 órdenes/s y el lote 3 578, 81
