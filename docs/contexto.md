@@ -18,7 +18,7 @@ La evaluación se concentra en las decisiones, los trade-offs y la defensa en vi
 
 - Luis Medina
 
-- Docente: **[COMPLETAR ANTES DE ENTREGAR]**
+- Docente: **DAVID REINALDO BENAVIDES DEL CID**
 
 ## 3. Arquitectura general (4 componentes, en orden)
 
