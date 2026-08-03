@@ -192,9 +192,32 @@ docker compose down -v && docker compose up -d
 
 - [x] Día 1 — infraestructura, generador, ingesta a Kafka, medición de throughput
 - [x] Día 2 — consumer, sharding, job de Spark con reconciliación, dashboard completo
-- [ ] Día 3 — pruebas de resiliencia, números medidos en la bitácora, ensayo de la defensa
+- [x] Día 3 — pruebas de resiliencia, guion de defensa, autoevaluación
 
-Los 12 ADR están escritos. Lo que falta en la bitácora son los **números
-medidos**: throughput, descartes por categoría y reparto de chunks. Salen de
-`scripts/prueba_carga.py` y `scripts/demo_sharding.py` una vez levantado el
-stack.
+### Resultados medidos
+
+| Métrica | Valor |
+|---|---|
+| Throughput individual vs. por lotes | 44 → **3 578** órdenes/s (**81×**) |
+| Reconciliación consumer vs. Spark | **419 314 = 419 314**, diferencia **0** |
+| Tasa de descarte | 1,27% (663 de 52 200), desglosada por categoría |
+| Concentración Pareto (top 8 de 42) | **79,2%** del volumen |
+| Reparto entre shards | 46,4% / 53,6%; mega-caps **4 y 4** |
+
+Detalle en [`docs/bitacora.md`](docs/bitacora.md).
+
+### Documentos clave
+
+| Archivo | Qué contiene |
+|---|---|
+| [`docs/bitacora.md`](docs/bitacora.md) | Índice de las 12 decisiones, hilo argumental y números medidos |
+| [`docs/guion_defensa.md`](docs/guion_defensa.md) | Las 7 preguntas respondidas, demo de 8 min, retos y respuestas |
+| [`docs/autoevaluacion.md`](docs/autoevaluacion.md) | Evaluación contra la rúbrica, errores cometidos y aprendizajes |
+| [`docs/plan_ejecucion.md`](docs/plan_ejecucion.md) | Cronograma, riesgos y plan de recorte |
+
+### Pruebas de resiliencia
+
+```powershell
+.\scripts\demo_resiliencia.ps1          # escenarios 1 y 2
+.\scripts\demo_resiliencia.ps1 -Escenario 3   # aumentar particiones (irreversible)
+```

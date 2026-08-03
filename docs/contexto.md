@@ -16,9 +16,9 @@ La evaluación se concentra en las decisiones, los trade-offs y la defensa en vi
 
 ## 2. Nombre del Alumno
 
-- [Nombre 1]
+- Luis Medina
 
-- Docente: [Nombre del docente]
+- Docente: **[COMPLETAR ANTES DE ENTREGAR]**
 
 ## 3. Arquitectura general (4 componentes, en orden)
 
@@ -57,9 +57,16 @@ A. App generadora → B. Kafka → C. Procesamiento → D. MongoDB → E. Dashbo
 
 ## 5. Convenciones del equipo
 
-- Idioma de entrega: español.
-- Documentación de decisiones: formato ADR (ver `docs/decisiones/`).
-- [Agregar: convenciones de nombres, estructura de carpetas del repo, estilo de código]
+- Idioma de entrega: español, **también en el código** (nombres de archivos,
+  campos, endpoints y comentarios).
+- Documentación de decisiones: formato ADR, un archivo por decisión, en
+  `docs/decisiones/`. Cada ADR se escribe el mismo día que se toma la decisión,
+  no al final: una razón reconstruida tres días después sale genérica.
+- Estructura del repo: ver README. La regla es que `comun/` contiene lo que
+  comparten varios servicios, y cada servicio tiene su propia carpeta con su
+  Dockerfile.
+- Los comentarios explican el **por qué**, no el **qué**. Son las notas para la
+  defensa: si un comentario solo repite lo que hace la línea, sobra.
 
 ## 6. Preguntas de investigación pendientes (guía de la consigna, sección 5 del PDF)
 
@@ -76,8 +83,11 @@ respuestas genéricas:
 
 ## 7. Entregables pendientes
 
-- [ ] Repositorio con generador, productores, consumidores, visualización + README.
-- [ ] Bitácora de decisiones técnicas con trade-offs.
-- [ ] Diagrama de arquitectura del sistema completo.
-- [ ] Defensa oral con demostración funcional en vivo.
-- [ ] Autoevaluación y coevaluación.
+- [x] Repositorio con generador, productores, consumidores, visualización + README.
+- [x] Bitácora de decisiones técnicas con trade-offs — `docs/bitacora.md` + 12 ADR.
+- [x] Diagrama de arquitectura del sistema completo — `docs/arquitectura_General_bolsa_valores.drawio.png`.
+- [x] Defensa oral con demostración funcional en vivo — preparada en `docs/guion_defensa.md`; falta el ensayo cronometrado.
+- [x] Autoevaluación — `docs/autoevaluacion.md`.
+- [ ] **Coevaluación**: la consigna la contempla para equipos de 2–3. Al ser
+      trabajo individual, no hay a quién coevaluar. **Consultar al docente** cómo
+      debe manejarse este entregable.
